@@ -20,7 +20,7 @@ You're a fluffy cat. Your human just lay down for a midday nap, and the whole ap
 
 Pick one of five cats: Marmalade, Domino, Smokey, Snowball or Patches.
 
-Every chore you finish wins back sleep, and more if you're quick. There's never more going on than you can handle, so a nap only ends if you dawdle or slip up. One real second is one minute of nap.
+Every chore you finish wins back sleep, and more if you're quick. Trouble comes in waves of up to three at once. Clear a wave fast and they'll sleep right through it. One real second is one minute of nap.
 
 ## Files
 

@@ -515,16 +515,17 @@ function roam(o, e, dt, sp, next) { if (!e.path || !e.path.length) { const n = n
 
 /* ───────────── Balance for the minigame build ─────────────
    Everything here is softer than the original, because each chore now takes a few seconds of attention. */
-// The rule: there is never more to do than one cat can do. Naps end through dawdling or mistakes, not through volume.
-const EASY = { loud: .46, ramp: .45, rampLate: .95, rampBy: 480,   // ignored chores get louder faster as the nap goes on
-  busy: .25, quiet: 2.6, purr: 11, fuse: 26, louder: 1.34,
-  gap: 9.5, gapMin: 4.3, gapEase: 330,                    // seconds between problems: from relaxed to brisk, then steady for good
-  crowd: 72, crowdMax: 3,                                 // how many can be waiting at once
-  keepUp: 1.1, slowest: 9,                                // new problems also wait for the player's own pace, up to this many seconds a chore
-  others: .3,                                             // only the loudest racket counts in full; the rest add this share
-  dawdle: 6, slow: .11, slowMax: 1,                                   // after this long inside one minigame its noise climbs, by this much a second
-  boost: 9, quick: 9, quickIn: 18,                        // sleep won back per chore, plus up to `quick` more for speed
-  calm: 3, mistake: 4 };                                  // a breather after each chore (noise halved), and the cost of a slip
+// Trouble comes in waves of up to three. All of it counts, so a wave is stressful, but clearing it fast wins the sleep back.
+const EASY = { loud: .46, ramp: .45, rampLate: .95, rampBy: 480,    // ignored chores get louder faster as the nap goes on
+  busy: .25, quiet: 1.6, purr: 9, fuse: 24, louder: 1.34,
+  wave2: 35, wave3: 100,                                  // nap minutes at which waves grow to two, then three
+  stagger: [2.6, 1.3],                                    // seconds between problems inside a wave, early and late
+  lull: [4.5, 1.6], brisk: 300,                           // the pause between waves shrinks until this minute, then holds
+  overlap: 170,                                           // from here the next wave starts while the last chore is still going
+  others: .8,                                             // the loudest racket counts in full, the rest nearly so
+  dawdle: 6, slow: .11, slowMax: 1,                       // after this long inside one minigame its noise climbs
+  boost: 5, quick: 6, quickIn: 15,                        // sleep won back per chore, plus up to `quick` more for speed
+  calm: 1, mistake: 4 };
 let M = null;                                            // the open minigame: { e, phase, t, done }
 
 /* ───────────── Game state ───────────── */
@@ -535,20 +536,25 @@ const nap = m => `${m / 60 | 0}h ${String(m % 60 | 0).padStart(2, '0')}m`;
 let sayT = 0, sayMsg = ''; const say = (m, s = 2.6) => { sayMsg = m; sayT = s; };
 function reset() {
   E.forEach(e => { Object.assign(e, { on: false, age: 0, prog: 0, cool: 0, total: 0, open: 0, broke: 0, path: [], working: false }); });
-  later.length = 0; M = null; cst.want = null; Object.assign(G, { cycle: 6, lastDone: 0, calm: 0, mode: 'play', t: 0, wake: 0, next: 2.2, done: 0, target: null, overT: 0, order: ['phone', 'door', 'shutter', 'microwave'] });
+  later.length = 0; M = null; cst.want = null; Object.assign(G, { left: 1, rest: 0, calm: 0, mode: 'play', t: 0, wake: 0, next: 2.2, done: 0, target: null, overT: 0, order: ['phone', 'door', 'shutter', 'microwave'] });
   Object.assign(cst, { x: 7.2, z: 5.8, vx: 0, vz: 0, k: 0, perch: null, perchId: null, energy: 1, path: [], purr: false }); vac.position.set(8.6, 0, 14.4);
   parcels.clear(); nParcels = 0; tapQ = 0; press = false; for (const k in keys) keys[k] = false;
   $('title').hidden = $('over').hidden = $('paused').hidden = true; $('hud').hidden = false; say('Shhh. They just nodded off.', 2.4);
 }
 function start(e) { Object.assign(e, { on: true, age: 0, prog: 0, sndT: 0, noise: 0, working: false }); e.begin && e.begin(e); say(e.say); }
-function finish(e, ok) { e.on = false; e.working = false; e.cool = Math.max(e.cool, 7); if (ok) { const fast = clamp(1 - Math.max(0, e.age - 3) / EASY.quickIn, 0, 1), won = EASY.boost + EASY.quick * fast; G.wake = Math.max(0, G.wake - won); G.fast = fast; cheer(won, fast); G.calm = EASY.calm; const took = clamp(G.t - Math.max(G.lastDone, G.t - e.age), 2, EASY.slowest); G.cycle = lerp(G.cycle, took, .3); G.lastDone = G.t; G.next = Math.max(G.next, 1.2); e.prog = 0; G.done++; SFX.ok(); for (let i = 0; i < 7; i++) puff(e.at[0], e.at[1] + .3, e.at[2], i % 2 ? '#ffd94a' : '#fff', 2); e.done && e.done(e); } }
+function finish(e, ok) { e.on = false; e.working = false; e.cool = Math.max(e.cool, 7); if (ok) { const fast = clamp(1 - Math.max(0, e.age - 3) / EASY.quickIn, 0, 1), won = EASY.boost + EASY.quick * fast; G.wake = Math.max(0, G.wake - won); G.fast = fast; cheer(won, fast); G.calm = EASY.calm; e.prog = 0; G.done++; SFX.ok(); for (let i = 0; i < 7; i++) puff(e.at[0], e.at[1] + .3, e.at[2], i % 2 ? '#ffd94a' : '#fff', 2); e.done && e.done(e); } }
 function cheer(won, fast) { // show the sleep they just got back
   const b = $('bar').parentNode, n = document.createElement('em'); n.textContent = '+' + Math.round(won) + '% sleep'; n.className = fast > .55 ? 'quick' : ''; b.querySelector('em')?.remove(); b.append(n); setTimeout(() => n.remove(), 1300);
 }
 function spawn() {
-  const live = E.filter(e => e.on), max = Math.min(EASY.crowdMax, 1 + Math.floor((G.t + 8) / EASY.crowd)); if (live.length >= max) { G.next = .6; return; }
+  const live = E.filter(e => e.on).length, late = clamp(G.t / EASY.brisk, 0, 1);
+  if (!G.left) { // between waves: wait for the room to clear, then a short lull
+    if (live > (G.t > EASY.overlap ? 1 : 0)) { G.next = .15; G.rest = 0; return; }
+    if (!G.rest) { G.rest = 1; G.next = lerp(EASY.lull[0], EASY.lull[1], late) * (.8 + Math.random() * .4); return; }
+    G.rest = 0; const big = G.t < EASY.wave2 ? 1 : G.t < EASY.wave3 ? 2 : Math.random() < .75 ? 3 : 2; G.left = Math.max(1, Math.min(big, 3 - live));
+  }
   let e; if (G.order.length) e = ev[G.order.shift()]; else { const c = E.filter(e => !e.on && e.cool <= 0 && e.from <= G.t && !(e.broke > 0)); if (c.length) e = pick(c); }
-  if (e) start(e); G.next = Math.max(EASY.gapMin, EASY.gap * Math.exp(-G.t / EASY.gapEase), live.length ? G.cycle * EASY.keepUp : 0) * (.85 + Math.random() * .3);
+  if (e) start(e); G.left--; G.next = lerp(EASY.stagger[0], EASY.stagger[1], late) * (.7 + Math.random() * .6);
 }
 function wakeUp(cause) {
   const w = E.filter(e => e.on).sort((a, b) => b.noise - a.noise)[0];
