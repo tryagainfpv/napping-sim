@@ -89,6 +89,11 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 .go:hover{background:#fa7263}
 .keys{display:flex;flex-wrap:wrap;gap:4px 18px;justify-content:center;font-size:16px;margin-bottom:16px!important}
 .keys b{color:#b5342f}
+.cats{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;margin:0 0 16px}
+.cats button{width:54px;height:50px;border:0;padding:4px 3px 6px;background:#f7dfb8;display:grid;place-items:center;touch-action:manipulation}
+.cats button:hover{background:#ffe9c4}.cats button[aria-pressed=true]{background:#8fd3d0;box-shadow:0 -4px 0 var(--ink),0 4px 0 var(--ink),-4px 0 0 var(--ink),4px 0 0 var(--ink)}
+.cats canvas{width:48px;height:42px;image-rendering:pixelated}.cats span{flex:1 0 100%;font-weight:600;line-height:1.1;margin-top:3px}
+@media(min-width:760px){#title .cats{justify-content:start;margin:8px 0 2px 4px;gap:10px}#title .cats span{flex:0 1 auto;margin:0 0 0 8px}#title .go{grid-row:1/4}}
 #over,#paused{position:fixed;inset:0;display:grid;place-items:center;padding:20px;text-align:center}
 #over h2,#paused h2{margin:0 0 4px;font-size:36px;line-height:1.05}
 #final{font-size:58px;line-height:1;font-weight:700;color:#b5342f;margin:12px 0 4px}
@@ -97,12 +102,14 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 #title{padding-top:calc(clamp(14px,3.5vh,36px) + env(safe-area-inset-top,0px));padding-bottom:calc(clamp(18px,4vh,40px) + env(safe-area-inset-bottom,0px))}
 .short #title h1{font-size:44px}.short #title h1 small{display:none}.short #title .card{padding:10px 18px 14px;font-size:15px;line-height:1.3;display:grid;grid-template-columns:1fr auto;column-gap:22px;text-align:left;align-items:center;max-width:680px}.short #title .card p{margin:0 0 4px!important}.short #title .keys{justify-content:start;font-size:14px}.short #title .go{grid-column:2;grid-row:1/3;font-size:20px;padding:8px 20px 12px}
 .short #over .card{padding:10px 22px 16px}.short #over h2{font-size:26px}.short #over p{margin:0}.short #final{font-size:40px;margin:4px 0 0}.short #stats{margin:6px 0 12px}.short #stats b{font-size:20px}
+.short .cats button{width:46px;height:44px}.short .cats canvas{width:41px;height:36px}.short #title .cats{justify-content:start;margin:6px 0 0 4px;gap:9px}.short #title .cats span{flex:0 1 auto;margin:0 0 0 6px}.short #title .go{grid-row:1/4}.short #over .cats{margin:0 0 12px}.short #over .cats span{display:none}
 </style>
 <div id="title">
   <h1>Napping Simulator</h1>
   <div class="card panel">
-    <p>You are the cat. Your human has just dozed off, and the apartment has other plans. Run to the racket, then win a quick paw-sized minigame to hush it.</p>
+    <p>You are the cat. Your human just dozed off. Run to every racket and hush it before they wake.</p>
     <p class="keys"><span><b>WASD</b> or click to move</span><span><b>Space</b> use paw</span><span><b>Shift</b> zoomies</span></p>
+    <div class="cats" role="group" aria-label="Choose your cat"></div>
     <button class="go" id="start">Start the nap</button>
   </div>
 </div>
@@ -111,11 +118,12 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
   <h2>Your human is awake</h2><p id="blame"></p>
   <div id="final"></div><div id="rank"></div>
   <div id="stats"></div>
+  <div class="cats" role="group" aria-label="Choose your cat"></div>
   <button class="go" id="again">Tuck them back in</button>
 </div></div>
 
 <script src="vendor/three.min.js"></script>
-<script src="mini.js"></script>
-<script src="game.js"></script>
+<script src="mini.js?v=f70cb27a"></script>
+<script src="game.js?v=2b27e0b6"></script>
 </body>
 </html>

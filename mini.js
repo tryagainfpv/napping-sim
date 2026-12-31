@@ -89,7 +89,7 @@ const pix = (rows, col, bg, hi, lo) => paint(36, 36, r => { r(bg, 0, 0, 36, 36);
 /* The paw */
 const paw = group(0, 0, 0, scene), pawIn = group(0, 0, 0, paw); paw.quaternion.copy(cam.quaternion); pawIn.scale.setScalar(.9);
 { const G = 0xf6a24c, DK = 0xdf7f33, C = 0xfff4e2; const arm = group(0, 0, 0, pawIn); arm.rotation.z = .2;
-  mesh(new THREE.CylinderGeometry(.66, 1.05, 12, 24), G, 0, -6.6, -.2, arm);
+  mesh(new THREE.CylinderGeometry(.66, 1.05, 12, 24, 40), G, 0, -6.6, -.2, arm);
   for (let i = 0; i < 6; i++) { const y = -1.9 - i * 1.05, k = .66 + (-y - .6) * .0325; const s = mesh(new THREE.CylinderGeometry(k + .015, k + .03, .32, 24, 1, true, -.95, 1.9), DK, 0, y, -.2, arm); }
   for (let i = 0; i < 26; i++) { const s = i % 2 ? 1 : -1, y = -1 - i * .34, k = .64 + (-y) * .031, m = mesh(new THREE.ConeGeometry(.15, .42, 5), G, s * k, y, -.12, arm); m.rotation.z = -s * 2.45; }
   ball(.66, C, 0, -1.15, -.08, arm, 1.08, .55, .95); for (let i = 0; i < 7; i++) { const m = mesh(new THREE.ConeGeometry(.15, .42, 5), C, -.6 + i * .2, -1.5, .32 - Math.abs(i - 3) * .09, arm); m.rotation.z = Math.PI; }
@@ -292,7 +292,7 @@ game('mouse', 'warm', 'wood', g => {
 let cur = null, lit2 = null;
 const setHi = (o, on) => o && o.traverse(q => on ? q.layers.enable(2) : q.layers.disable(2));
 const api = {
-  scene, cam, S: null, ids: Object.keys(list), hint: () => cur.hint(), get hi() { return lit2; },
+  scene, cam, pawModel: paw, S: null, ids: Object.keys(list), hint: () => cur.hint(), get hi() { return lit2; },
   open(id) {
     const d = list[id]; if (!d.g) { d.g = group(0, 0, 0, scene); backdrop(d.g, d.wall, d.top, d.trim); d.run = d.build(d.g); softenAll(d.g); }
     for (const k in list) if (list[k].g) list[k].g.visible = k === id;

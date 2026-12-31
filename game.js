@@ -515,9 +515,16 @@ function roam(o, e, dt, sp, next) { if (!e.path || !e.path.length) { const n = n
 
 /* ───────────── Balance for the minigame build ─────────────
    Everything here is softer than the original, because each chore now takes a few seconds of attention. */
-const EASY = { loud: .46, ramp: .45, busy: .25, quiet: 2.6, purr: 11, gap: 9.5, gapMin: 4.3, gapEase: 330, crowd: 72, fuse: 18,
-  crowdMax: 5, louder: 1.34, creep: 1500,                 // the pile-up levels off about 4 hours in, then only creeps
-  boost: 5, quick: 8, quickIn: 14 };                      // sleep won back per chore, plus up to `quick` more if hushed within `quickIn` seconds
+// The rule: there is never more to do than one cat can do. Naps end through dawdling or mistakes, not through volume.
+const EASY = { loud: .46, ramp: .45, rampLate: .95, rampBy: 480,   // ignored chores get louder faster as the nap goes on
+  busy: .25, quiet: 2.6, purr: 11, fuse: 26, louder: 1.34,
+  gap: 9.5, gapMin: 4.3, gapEase: 330,                    // seconds between problems: from relaxed to brisk, then steady for good
+  crowd: 72, crowdMax: 3,                                 // how many can be waiting at once
+  keepUp: 1.1, slowest: 9,                                // new problems also wait for the player's own pace, up to this many seconds a chore
+  others: .3,                                             // only the loudest racket counts in full; the rest add this share
+  dawdle: 6, slow: .11, slowMax: 1,                                   // after this long inside one minigame its noise climbs, by this much a second
+  boost: 9, quick: 9, quickIn: 18,                        // sleep won back per chore, plus up to `quick` more for speed
+  calm: 3, mistake: 4 };                                  // a breather after each chore (noise halved), and the cost of a slip
 let M = null;                                            // the open minigame: { e, phase, t, done }
 
 /* ───────────── Game state ───────────── */
@@ -528,20 +535,20 @@ const nap = m => `${m / 60 | 0}h ${String(m % 60 | 0).padStart(2, '0')}m`;
 let sayT = 0, sayMsg = ''; const say = (m, s = 2.6) => { sayMsg = m; sayT = s; };
 function reset() {
   E.forEach(e => { Object.assign(e, { on: false, age: 0, prog: 0, cool: 0, total: 0, open: 0, broke: 0, path: [], working: false }); });
-  later.length = 0; M = null; cst.want = null; Object.assign(G, { mode: 'play', t: 0, wake: 0, next: 2.2, done: 0, target: null, overT: 0, order: ['phone', 'door', 'shutter', 'microwave'] });
+  later.length = 0; M = null; cst.want = null; Object.assign(G, { cycle: 6, lastDone: 0, calm: 0, mode: 'play', t: 0, wake: 0, next: 2.2, done: 0, target: null, overT: 0, order: ['phone', 'door', 'shutter', 'microwave'] });
   Object.assign(cst, { x: 7.2, z: 5.8, vx: 0, vz: 0, k: 0, perch: null, perchId: null, energy: 1, path: [], purr: false }); vac.position.set(8.6, 0, 14.4);
   parcels.clear(); nParcels = 0; tapQ = 0; press = false; for (const k in keys) keys[k] = false;
   $('title').hidden = $('over').hidden = $('paused').hidden = true; $('hud').hidden = false; say('Shhh. They just nodded off.', 2.4);
 }
 function start(e) { Object.assign(e, { on: true, age: 0, prog: 0, sndT: 0, noise: 0, working: false }); e.begin && e.begin(e); say(e.say); }
-function finish(e, ok) { e.on = false; e.working = false; e.cool = Math.max(e.cool, 7); if (ok) { const fast = clamp(1 - Math.max(0, e.age - 3) / EASY.quickIn, 0, 1), won = EASY.boost + EASY.quick * fast; G.wake = Math.max(0, G.wake - won); G.fast = fast; cheer(won, fast); e.prog = 0; G.done++; SFX.ok(); for (let i = 0; i < 7; i++) puff(e.at[0], e.at[1] + .3, e.at[2], i % 2 ? '#ffd94a' : '#fff', 2); e.done && e.done(e); } }
+function finish(e, ok) { e.on = false; e.working = false; e.cool = Math.max(e.cool, 7); if (ok) { const fast = clamp(1 - Math.max(0, e.age - 3) / EASY.quickIn, 0, 1), won = EASY.boost + EASY.quick * fast; G.wake = Math.max(0, G.wake - won); G.fast = fast; cheer(won, fast); G.calm = EASY.calm; const took = clamp(G.t - Math.max(G.lastDone, G.t - e.age), 2, EASY.slowest); G.cycle = lerp(G.cycle, took, .3); G.lastDone = G.t; G.next = Math.max(G.next, 1.2); e.prog = 0; G.done++; SFX.ok(); for (let i = 0; i < 7; i++) puff(e.at[0], e.at[1] + .3, e.at[2], i % 2 ? '#ffd94a' : '#fff', 2); e.done && e.done(e); } }
 function cheer(won, fast) { // show the sleep they just got back
   const b = $('bar').parentNode, n = document.createElement('em'); n.textContent = '+' + Math.round(won) + '% sleep'; n.className = fast > .55 ? 'quick' : ''; b.querySelector('em')?.remove(); b.append(n); setTimeout(() => n.remove(), 1300);
 }
 function spawn() {
   const live = E.filter(e => e.on), max = Math.min(EASY.crowdMax, 1 + Math.floor((G.t + 8) / EASY.crowd)); if (live.length >= max) { G.next = .6; return; }
   let e; if (G.order.length) e = ev[G.order.shift()]; else { const c = E.filter(e => !e.on && e.cool <= 0 && e.from <= G.t && !(e.broke > 0)); if (c.length) e = pick(c); }
-  if (e) start(e); G.next = Math.max(EASY.gapMin - clamp((G.t - 360) / 480, 0, 1.3), EASY.gap * Math.exp(-G.t / EASY.gapEase)) * (.75 + Math.random() * .5);
+  if (e) start(e); G.next = Math.max(EASY.gapMin, EASY.gap * Math.exp(-G.t / EASY.gapEase), live.length ? G.cycle * EASY.keepUp : 0) * (.85 + Math.random() * .3);
 }
 function wakeUp(cause) {
   const w = E.filter(e => e.on).sort((a, b) => b.noise - a.noise)[0];
@@ -564,13 +571,14 @@ function update(dt) {
   if (play) {
     G.t += dt; if ((G.next -= dt) <= 0) spawn();
     // noise
-    let noise = 0; const g = Math.min(EASY.louder, 1 + G.t / 700) + Math.max(0, G.t - 240) / EASY.creep;
+    let sum = 0, top = 0; const g = Math.min(EASY.louder, 1 + G.t / 700), stuck = M && M.phase === 'play' && !M.won ? Math.min(EASY.slowMax, EASY.busy + Math.max(0, M.t - EASY.dawdle) * EASY.slow) : EASY.busy;
     for (const e of E) {
       e.cool -= dt; if (!e.on) continue; e.age += dt;
-      if (e.age > .8) { const n = e.loud * EASY.loud * g * (1 + (e.age - .8) * (e.ramp || .11) * EASY.ramp) * (e.working ? EASY.busy : 1); noise += n; e.noise += n * dt; }
+      if (e.age > .8) { const n = e.loud * EASY.loud * g * (1 + (e.age - .8) * (e.ramp || .11) * lerp(EASY.ramp, EASY.rampLate, Math.min(1, G.t / EASY.rampBy))) * (e.working ? stuck : M ? .6 : 1); sum += n; top = Math.max(top, n); e.noise += n * dt; }
       if ((e.sndT -= dt) <= 0) { e.sndT = e.every; if (!e.working || M) e.snd(e); }
       if (e.fuse && e.age > EASY.fuse && !e.working) { G.wake += e.burst; finish(e, false); e.boom(e); say('Smash. There goes the vase.'); if (G.wake >= 100) return wakeUp('The vase hit the floor. You were nowhere near it. Honest.'); }
     }
+    let noise = top + (sum - top) * EASY.others; if (G.calm > 0) { G.calm -= dt; noise *= .5; }
     if (cst.run > 1.2 && !cst.auto && Math.hypot(cst.x - 4, cst.z - 3) < 5.5) { noise += 3; if (G.clock - G.lastSay > 9) { G.lastSay = G.clock; say('Thundering paws near the bed!'); } }
     if (!noise) G.wake -= EASY.quiet * dt; if (cst.purr) G.wake -= EASY.purr * dt;
     G.noisy = noise; G.wake = Math.max(0, G.wake + noise * dt); if (G.wake >= 100) return wakeUp();
@@ -618,7 +626,7 @@ function work(dt) {
 const c = { x: 0, y: -2.5, dx: 0, dy: 0, down: false, hit: false, up: false, px: 0, py: -2.5, key: 0, sq: 0 };
 const mparts = [], CUT = .16;
 const mini = makeMinis({ THREE, box, cyl, ball, mesh, lit, group, glow, paint, texMat, bake, clamp, lerp, tone, hiss, SFX, clock: () => G.clock, touch,
-  oops() { G.wake = Math.min(97, G.wake + 2); }, spark(x, y, col, kind) { if (mparts.length < 80) mparts.push({ x, y, vx: (Math.random() - .5) * 5, vy: kind === 1 ? 1.6 : 2 + Math.random() * 4, t: 0, c: col, kind }); },
+  oops() { G.wake = Math.min(97, G.wake + EASY.mistake); }, spark(x, y, col, kind) { if (mparts.length < 80) mparts.push({ x, y, vx: (Math.random() - .5) * 5, vy: kind === 1 ? 1.6 : 2 + Math.random() * 4, t: 0, c: col, kind }); },
   room: { phone, alarm, kettle, washer, door, courier, winBed, winDesk, human, vac, pigeon, platter, vase, mouse, lampG } });
 function openMini(e) {
   M = { e, phase: 'in', t: 0, ready: false }; e.working = true; e.prog = 0; cst.want = null; cst.path = []; cst.vx = cst.vz = cst.run = 0; cst.perchId = e.id; cst.perch = e.useAlt ? e.alt.perch : e.perch; press = false; tapQ = 0;
@@ -641,6 +649,42 @@ function runMini(dt) {
   const ok = mini.step(dt, c); e.prog = clamp(mini.S.prog, 0, .99);
   if (ok) { M.won = .001; sayT = 0; finish(e, true); e.working = true; for (let i = 0; i < 12; i++) mparts.push({ x: (Math.random() - .5) * 6, y: -1 + Math.random() * 2, vx: (Math.random() - .5) * 9, vy: 3 + Math.random() * 6, t: 0, c: i % 2 ? '#ffd94a' : '#fff', kind: 2 }); }
 }
+
+/* ───────────── Five cats: one model, recoloured ───────────── */
+// coat, stripes, white parts, inner ear, nose, eye, sparkle in the eye, collar. patch: calico blobs.
+const CATS = [
+  { id: 'marmalade', name: 'Marmalade', coat: 0xef9238, dark: 0xcf6a26, pale: 0xfff0d8, ear: 0xff9c94, nose: 0xf0686a, eye: 0x2b1830, glint: 0xffffff, collar: 0x2f8f8b, paw: [0xf6a24c, 0xdf7f33, 0xfff4e2] },
+  { id: 'domino', name: 'Domino', coat: 0x504a63, dark: 0x3b3650, pale: 0xfffaf2, ear: 0xc98a9a, nose: 0xf28b9a, eye: 0xf7d453, glint: 0x2b1830, collar: 0xef5b4c, paw: [0x5c5672, 0x453f5a, 0xfffaf2] },
+  { id: 'smokey', name: 'Smokey', coat: 0x9ba3b8, dark: 0x6d7691, pale: 0xeef0f5, ear: 0xf0a9ae, nose: 0xe57f88, eye: 0x2b1830, glint: 0xffffff, collar: 0xe9b44c, paw: [0xa8b0c4, 0x7b849e, 0xf3f5f9] },
+  { id: 'snowball', name: 'Snowball', coat: 0xfff6ea, dark: 0xe6d3bd, pale: 0xffffff, ear: 0xffaaa2, nose: 0xf4848a, eye: 0x2f6f9c, glint: 0xffffff, collar: 0xd9577a, paw: [0xfff3e4, 0xe9d6c0, 0xffffff] },
+  { id: 'patches', name: 'Patches', coat: 0xfff3e0, dark: 0xef9238, pale: 0xfffaf0, ear: 0xff9c94, nose: 0xf0686a, eye: 0x2b1830, glint: 0xffffff, collar: 0x6d5b94, paw: [0xfff1dc, 0xf0a04a, 0xfffaf0], patch: [0xef9238, 0x51485f] }];
+const tint = (() => { // remembers each model's first colours, then repaints them by role
+  const seen = new Map(), A = new THREE.Color(), B = new THREE.Color();
+  return (root, from, to, patch, k) => root.traverse(o => {
+    if (!o.isMesh) return; const col = o.geometry.attributes.color;
+    if (!col) { if (!seen.has(o)) { const h = o.material.color.getHex(); o.material = o.material.clone(); seen.set(o, h); } const i = from.indexOf(seen.get(o)); if (i >= 0) o.material.color.set(patch && i === 0 && o.userData.patch !== undefined ? patch[o.userData.patch] : to[i]); return; }
+    if (!seen.has(o)) seen.set(o, col.array.slice()); const src = seen.get(o), pos = o.geometry.attributes.position, near = (n, h) => { A.set(h); return Math.abs(A.r - src[n]) + Math.abs(A.g - src[n + 1]) + Math.abs(A.b - src[n + 2]) < .02; };
+    for (let v = 0; v < col.count; v += 3) { const i = from.findIndex(h => near(v * 3, h)); if (i < 0) continue; let c = to[i];
+      if (patch && i < 2) { const x = (pos.getX(v) + pos.getX(v + 1) + pos.getX(v + 2)) / 3 * k, y = (pos.getY(v) + pos.getY(v + 1) + pos.getY(v + 2)) / 3 * k, z = (pos.getZ(v) + pos.getZ(v + 1) + pos.getZ(v + 2)) / 3 * k, n = o.parent === chead ? (x > .06 && y > -.02 ? 1 : x < -.1 && y > .14 ? -1 : 0) : Math.sin(x * 6.5 + z * 3 + .4) + Math.sin(z * 7.5 - x * 2 + 1.2) * 1.1 + Math.sin(y * 6 + 2); c = n > .7 ? patch[0] : n < -.7 ? patch[1] : to[0]; }
+      B.set(c); for (let j = 0; j < 3; j++) col.setXYZ(v + j, B.r, B.g, B.b); }
+    col.needsUpdate = true; });
+})();
+let coat = 'marmalade'; try { coat = localStorage.getItem('napping-cat') || coat; } catch { }
+tail.forEach((g, i) => { if (i < 5) g.children[0].userData.patch = i % 2; });
+function wear(id) {
+  const k = CATS.find(q => q.id === id) || CATS[0]; coat = k.id; try { localStorage.setItem('napping-cat', coat); } catch { }
+  tint(cat, [GING, GDARK, CRM, 0xff9c94, 0xf0686a, 0x2b1830, 0xffffff, 0x2f8f8b], [k.coat, k.dark, k.pale, k.ear, k.nose, k.eye, k.glint, k.collar], k.patch, 1);
+  ceyes.forEach(e => e.children[1].scale.setScalar(k.glint === 0xffffff ? 1 : 1.5));
+  tint(mini.pawModel, [0xf6a24c, 0xdf7f33, 0xfff4e2], k.paw, k.patch, .42);
+  document.querySelectorAll('.cats button').forEach(b => b.setAttribute('aria-pressed', b.dataset.cat === coat)); document.querySelectorAll('.cats span').forEach(n => n.textContent = k.name);
+}
+const FACE = '...kk.......|..kook......|..koook.....|..kopook....|..koppookkkk|..kopooooodo|..kooooooood|..kooooooood|.koooooooooo|.koooooooooo|.kddoooooooo|.koookookooo|.kddookkoooo|.koooooooooc|.kooppoooccr|.kooppoocccr|..koooooccck|..kooooockcc|...koooooccc|....kkoooooo|......kkkkkk'.split('|');
+function catFace(k) {
+  const v = document.createElement('canvas'); v.width = 24; v.height = 21; const g = v.getContext('2d'), hex = n => '#' + n.toString(16).padStart(6, '0'), eyes = k.id === 'domino' ? hex(k.eye) : '#4a2c4e';
+  FACE.forEach((row, y) => { for (let x = 0; x < 24; x++) { const c = row[x < 12 ? x : 23 - x]; if (c === '.') continue; let f = { k: '#4a2c4e', o: hex(k.paw[0]), d: hex(k.paw[1]), c: hex(k.paw[2]), p: hex(k.ear), r: hex(k.nose) }[c]; if (c === 'k' && (y === 11 || y === 12) && x > 2 && x < 21) f = eyes; if (k.patch && 'od'.includes(c)) f = x > 13 && y < 12 && !(x < 16 && y > 8) ? hex(k.patch[0]) : x < 8 && y < 11 ? hex(k.patch[1]) : hex(k.paw[0]); if (k.id === 'domino' && 'od'.includes(c) && y > 6 && (x === 11 || x === 12)) f = hex(k.pale); g.fillStyle = f; g.fillRect(x, y, 1, 1); } }); return v;
+}
+document.querySelectorAll('.cats').forEach(box => { CATS.forEach(k => { const b = document.createElement('button'); b.type = 'button'; b.dataset.cat = k.id; b.setAttribute('aria-label', 'Play as ' + k.name); b.append(catFace(k)); b.onclick = () => { wear(k.id); initAudio(); SFX.meow(); }; box.append(b); }); box.append(document.createElement('span')); });
+wear(coat);
 
 /* ───────────── Animation (visual only) ───────────── */
 function animate(dt) {
