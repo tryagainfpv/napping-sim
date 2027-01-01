@@ -520,6 +520,9 @@ function roam(o, e, dt, sp, next) { if (!e.path || !e.path.length) { const n = n
 // Order matters: every chore has its own fuse (FUSE, in seconds). It starts quiet, swells, and is at full blast when the fuse runs out.
 // An alarm can't wait, a dripping tap can. The bar under each bubble shows how long is left.
 const FUSE = { alarm: 7, kettle: 8, phone: 8.5, microwave: 12, printer: 12, tv: 13, door: 13, shutter: 13, vacuum: 14, washer: 14, vase: 15, mouse: 19, pigeon: 20, blanket: 22, record: 22, faucet: 26 };
+// Seconds to finish each minigame. Run out, or slip up, and the noise gets louder and you go again.
+const LIMIT = { phone: 4, door: 7.5, shutter: 6, microwave: 7.5, kettle: 4.5, alarm: 5.5, tv: 6.5, pigeon: 6, faucet: 5.5, vacuum: 4.5, washer: 5.5, blanket: 5.5, vase: 6, record: 4.5, printer: 6, mouse: 6.5 };
+const limit = e => LIMIT[e.id] * lerp(1, EASY.tighter, clamp(G.t / EASY.hurryBy, 0, 1));
 const tier = e => FUSE[e.id] < 10 ? 0 : FUSE[e.id] < 16 ? 1 : 2;   // can't wait, soon, can wait
 const EASY = { start: .2, blast: 4.2, after: .1,         // noise at first, added by full blast, and added for each second past it
   hurry: .82, hurryBy: 420,                               // fuses shorten to this share by this minute
@@ -529,10 +532,11 @@ const EASY = { start: .2, blast: 4.2, after: .1,         // noise at first, adde
   lull: [4.5, 1.6], brisk: 300,                           // the pause between waves shrinks until this minute, then holds
   overlap: 170,                                           // from here the next wave starts while the last chore is still going
   others: .8,                                             // the loudest racket counts in full, the rest nearly so
-  dawdle: 6, slow: .11, slowMax: 1,                       // after this long inside one minigame its noise climbs
+  tighter: .85,                                           // minigame clocks shrink to this share, by the same minute
+  louderBy: .6, loudest: 3, jolt: 5, burn: .3, again: .85, // a fumble: louder by this much each time (up to 3), a jolt to the meter, and a bite out of the fuse; then a pause
   boost: 4, quick: 6,                                     // sleep won back per chore, plus up to `quick` more for fuse left over
-  calm: 1, mistake: 4 };
-const heat = e => e.heat / (FUSE[e.id] * lerp(1, EASY.hurry, clamp(G.t / EASY.hurryBy, 0, 1)));   // 0 fresh, 1 full blast
+  calm: 1 };
+const fuse = e => FUSE[e.id] * lerp(1, EASY.hurry, clamp(G.t / EASY.hurryBy, 0, 1)), heat = e => e.heat / fuse(e);   // 0 fresh, 1 full blast
 let M = null;                                            // the open minigame: { e, phase, t, done }
 
 /* ───────────── Game state ───────────── */
@@ -548,7 +552,7 @@ function reset() {
   parcels.clear(); nParcels = 0; tapQ = 0; press = false; for (const k in keys) keys[k] = false;
   $('title').hidden = $('over').hidden = $('paused').hidden = true; $('hud').hidden = false; say('Shhh. They just nodded off.', 2.4);
 }
-function start(e) { Object.assign(e, { on: true, age: 0, heat: 0, prog: 0, sndT: 0, noise: 0, working: false }); e.begin && e.begin(e); say(e.say); }
+function start(e) { Object.assign(e, { on: true, age: 0, heat: 0, slips: 0, prog: 0, sndT: 0, noise: 0, working: false }); e.begin && e.begin(e); say(e.say); }
 function finish(e, ok) { e.on = false; e.working = false; e.cool = Math.max(e.cool, 7); if (ok) { const fast = clamp(1.15 - heat(e), 0, 1), won = EASY.boost + EASY.quick * fast; G.wake = Math.max(0, G.wake - won); G.fast = fast; cheer(won, fast); G.calm = EASY.calm; e.prog = 0; G.done++; SFX.ok(); for (let i = 0; i < 7; i++) puff(e.at[0], e.at[1] + .3, e.at[2], i % 2 ? '#ffd94a' : '#fff', 2); e.done && e.done(e); } }
 function cheer(won, fast) { // show the sleep they just got back
   const b = $('bar').parentNode, n = document.createElement('em'); n.textContent = '+' + Math.round(won) + '% sleep'; n.className = fast > .55 ? 'quick' : ''; b.querySelector('em')?.remove(); b.append(n); setTimeout(() => n.remove(), 1300);
@@ -584,12 +588,12 @@ function update(dt) {
   if (play) {
     G.t += dt; if ((G.next -= dt) <= 0) spawn();
     // noise
-    let sum = 0, top = 0; const g = Math.min(EASY.louder, 1 + G.t / 700), stuck = M && M.phase === 'play' && !M.won ? Math.min(EASY.slowMax, EASY.busy + Math.max(0, M.t - EASY.dawdle) * EASY.slow) : EASY.busy;
+    let sum = 0, top = 0; const g = Math.min(EASY.louder, 1 + G.t / 700), stuck = EASY.busy;
     for (const e of E) {
       e.cool -= dt; if (!e.on) continue; e.age += dt;
       if (!e.working) e.heat += dt; const x = heat(e);
-      if (e.age > .8) { const n = (e.loud < 1 ? 1 : .6 + e.loud * .2) * g * (EASY.start + EASY.blast * Math.min(1, x) ** 4 + Math.max(0, e.heat - e.heat / x) * EASY.after) * (e.working ? stuck : M ? .75 : 1); sum += n; top = Math.max(top, n); e.noise += n * dt; }
-      if ((e.sndT -= dt) <= 0) { e.sndT = e.every; if (!e.working || M) { loudness = e.working ? .7 : .45 + 1.15 * Math.min(1, x) ** 1.5; e.snd(e); loudness = 1; } }
+      if (e.age > .8) { const n = (e.loud < 1 ? 1 : .6 + e.loud * .2) * g * (EASY.start + EASY.blast * Math.min(1, x) ** 4 + Math.max(0, e.heat - fuse(e)) * EASY.after) * (1 + e.slips * EASY.louderBy) * (e.working ? stuck * (1 + e.slips * .7) : M ? .75 : 1); sum += n; top = Math.max(top, n); e.noise += n * dt; }
+      if ((e.sndT -= dt) <= 0) { e.sndT = e.every; if (!e.working || M) { loudness = (e.working ? .6 : .45 + 1.15 * Math.min(1, x) ** 1.5) * (1 + e.slips * .35); e.snd(e); loudness = 1; } }
       if (e.fuse && x >= 1 && !e.working) { G.wake += e.burst; finish(e, false); e.boom(e); say('Smash. There goes the vase.'); if (G.wake >= 100) return wakeUp('The vase hit the floor. You were nowhere near it. Honest.'); }
     }
     let noise = top + (sum - top) * EASY.others; if (G.calm > 0) { G.calm -= dt; noise *= .5; }
@@ -640,11 +644,15 @@ function work(dt) {
 const c = { x: 0, y: -2.5, dx: 0, dy: 0, down: false, hit: false, up: false, px: 0, py: -2.5, key: 0, sq: 0 };
 const mparts = [], CUT = .16;
 const mini = makeMinis({ THREE, box, cyl, ball, mesh, lit, group, glow, paint, texMat, bake, clamp, lerp, tone, hiss, SFX, clock: () => G.clock, touch,
-  oops() { G.wake = Math.min(97, G.wake + EASY.mistake); }, spark(x, y, col, kind) { if (mparts.length < 80) mparts.push({ x, y, vx: (Math.random() - .5) * 5, vy: kind === 1 ? 1.6 : 2 + Math.random() * 4, t: 0, c: col, kind }); },
+  oops() { fumble('Oops!|'); }, spark(x, y, col, kind) { if (mparts.length < 80) mparts.push({ x, y, vx: (Math.random() - .5) * 5, vy: kind === 1 ? 1.6 : 2 + Math.random() * 4, t: 0, c: col, kind }); },
   room: { phone, alarm, kettle, washer, door, courier, winBed, winDesk, human, vac, pigeon, platter, vase, mouse, lampG } });
 function openMini(e) {
   M = { e, phase: 'in', t: 0, ready: false }; e.working = true; e.prog = 0; cst.want = null; cst.path = []; cst.vx = cst.vz = cst.run = 0; cst.perchId = e.id; cst.perch = e.useAlt ? e.alt.perch : e.perch; press = false; tapQ = 0;
   for (const k in keys) keys[k] = false; G.target = null; SFX.hop(); hiss(.2, 900, .12); mparts.length = 0;
+}
+function fumble(why) { // out of time or a wrong move: louder, and try again
+  if (!M || M.oops || M.won) return; const e = M.e; e.slips = Math.min(EASY.loudest, e.slips + 1); e.heat += FUSE[e.id] * EASY.burn; G.wake = Math.min(99, G.wake + EASY.jolt); M.oops = EASY.again; M.why = why + (e.slips > 2 ? 'Full volume' : e.slips > 1 ? 'Even louder' : 'It got louder');
+  tone(196, .18, 'square', .09, 0, 150); tone(140, .3, 'square', .09, .14, 95); loudness = 1 + e.slips * .35; later.push([.35, () => { if (e.on) { loudness = 1 + e.slips * .35; e.snd(e); loudness = 1; } }]); loudness = 1;
 }
 function closeMini() { if (!M || M.phase === 'out') return; M.phase = 'out'; M.t = 0; hiss(.2, 700, .12); }
 function runMini(dt) {
@@ -660,7 +668,10 @@ function runMini(dt) {
   if (M.phase !== 'play') return;
   if (!e.on) return closeMini();
   if (M.won) { if ((M.won += dt) > .42) closeMini(); return; }
-  const ok = mini.step(dt, c); e.prog = clamp(mini.S.prog, 0, .99);
+  if (M.oops) { if ((M.oops -= dt) <= 0) { M.oops = 0; M.clock = limit(e); mini.again(); c.down = true; } return; }   // the press must be let go before it counts again
+  M.clock ??= limit(e); if ((M.clock -= dt) <= 0) return fumble('Too slow!|');
+  if (M.clock < 2 && (M.clock * 3 | 0) !== ((M.clock + dt) * 3 | 0)) tone(1250, .03, 'square', .035);
+  const ok = mini.step(dt, c); if (M.oops) return; e.prog = clamp(mini.S.prog, 0, .99);
   if (ok) { M.won = .001; sayT = 0; finish(e, true); e.working = true; for (let i = 0; i < 12; i++) mparts.push({ x: (Math.random() - .5) * 6, y: -1 + Math.random() * 2, vx: (Math.random() - .5) * 9, vy: 3 + Math.random() * 6, t: 0, c: i % 2 ? '#ffd94a' : '#fff', kind: 2 }); }
 }
 
@@ -773,7 +784,8 @@ function overlay(dt) {
     fx.fillStyle = edge; fx.fillRect(X + u, Y - u, w - 2 * u, w + 2 * u); fx.fillRect(X - u, Y + u, w + 2 * u, w - 2 * u); fx.fillRect(X, Y, w, w); if (!off && e.working) { fx.fillRect(x - 3 * u, Y + w + u, 6 * u, u); fx.fillRect(x - 2 * u, Y + w + 2 * u, 4 * u, u); fx.fillRect(x - u, Y + w + 3 * u, 2 * u, u); }
     fx.fillStyle = hot > .7 && (t * 6 | 0) % 2 ? '#ffd0b8' : '#fff6e0'; fx.fillRect(X + u, Y + u, w - 2 * u, w - 2 * u); fx.fillRect(X + 2 * u, Y, w - 4 * u, w); fx.fillRect(X, Y + 2 * u, w, w - 4 * u); fx.imageSmoothingEnabled = false; fx.drawImage(icons[e.id], X + 3 * u, Y + 3 * u, 12 * u, 12 * u);
     if (e.prog > 0) { fx.fillStyle = '#3a2140'; fx.fillRect(X - u, Y - 7 * u, w + 2 * u, 5 * u); fx.fillStyle = '#6fcf7c'; fx.fillRect(X, Y - 6 * u, Math.round(w * clamp(e.prog, 0, 1)), 3 * u); }
-    if (!e.working) { const by = Y + w + 2 * u, secs = e.heat ? e.heat / hx - e.heat : 16, left = Math.max(u, Math.round(w * Math.min(1, secs / 16))), full = hot >= 1; fx.fillStyle = '#3a2140'; fx.fillRect(X - u, by, w + 2 * u, 5 * u); fx.fillStyle = full ? (t * 7 | 0) % 2 ? '#ff5a4a' : '#ffd04a' : secs > 8 ? '#6fcf7c' : secs > 4 ? '#ffb53e' : '#ff5a4a'; fx.fillRect(X, by + u, full ? w : left, 3 * u); }   // the fuse
+    if (!e.working) { const by = Y + w + 2 * u, secs = fuse(e) - e.heat, left = Math.max(u, Math.round(w * Math.min(1, secs / 16))), full = hot >= 1; fx.fillStyle = '#3a2140'; fx.fillRect(X - u, by, w + 2 * u, 5 * u); fx.fillStyle = full ? (t * 7 | 0) % 2 ? '#ff5a4a' : '#ffd04a' : secs > 8 ? '#6fcf7c' : secs > 4 ? '#ffb53e' : '#ff5a4a'; fx.fillRect(X, by + u, full ? w : left, 3 * u); }   // the fuse
+    for (let i = 0; i < e.slips; i++) { const px = X + w - 2 * u - i * 5 * u, py = Y - 3 * u; fx.fillStyle = '#3a2140'; fx.fillRect(px - u, py - u, 5 * u, 6 * u); fx.fillStyle = '#ff5a4a'; fx.fillRect(px, py, 3 * u, 4 * u); }   // one red tab for each fumble
     if (G.target === e && !e.prog) { fx.fillStyle = '#ffd04a'; const b = (t * 4 | 0) % 2 * u; for (const [a, c, p, q] of [[-4, -4, 1, 1], [1, -4, -1, 1], [-4, 1, 1, -1], [1, 1, -1, -1]]) { const cx = a < 0 ? X - 3 * u - b : X + w + 2 * u + b, cy = c < 0 ? Y - 3 * u - b : Y + w + 2 * u + b; fx.fillRect(Math.min(cx, cx + p * 4 * u), cy, 5 * u, u); fx.fillRect(cx, Math.min(cy, cy + q * 4 * u), u, 5 * u); } }
   }
   if (!M && cst.path.length) { const p = cst.path[cst.path.length - 1], [x, y] = scr(p[0], .05, p[1]); glyph('paw', x - 5 * u, y - 4 * u, '#fff6e0', 2 * u); }
@@ -790,12 +802,12 @@ function arrow(x, y, a, s, col = CREAM) { // chunky pixel arrowhead; a: 0 right,
 const dot = (x, y, s, col) => { fx.fillStyle = INK; fx.fillRect(Math.round(x - s / 2) - 1, Math.round(y - s / 2) - 1, s + 2, s + 2); fx.fillStyle = col; fx.fillRect(Math.round(x - s / 2), Math.round(y - s / 2), s, s); };
 let hintNow = null;
 function miniOverlay(dt, u) {
-  const X = x => Math.round(win.cx + x * mppu), Y = y => Math.round(win.cy - y * mppu), t = G.clock, q = Math.max(2, Math.round(mppu / 13)), R = popRect(), b = Math.max(2, 2 * u);
+  const X = x => Math.round(win.cx + x * mppu), Y = y => Math.round(win.cy - y * mppu), t = G.clock, q = Math.max(2, Math.round(mppu / 13)), R = popRect(), b = Math.max(2, 2 * u); if (M.oops > .35) { const k = Math.round(Math.sin(M.oops * 70) * 3 * u); R.x += k; }
   fx.save(); fx.beginPath(); fx.rect(R.x, R.y, R.w, R.h); fx.clip();
   fx.fillStyle = '#fff3cf'; for (let i = 0; i < 14; i++) { const a = i * 97.3, x = win.x + ((a * 7 + t * (4 + i % 3 * 2)) % win.w), y = win.y + win.h - ((a * 3 + t * (5 + i % 4)) % win.h); if (Math.sin(t * 1.5 + i) > -.2) fx.fillRect(x | 0, y | 0, i % 4 ? 1 : 2, i % 4 ? 1 : 2); }   // dust in the light
   for (let i = mparts.length - 1; i >= 0; i--) { const p = mparts[i]; if ((p.t += dt) > .8) { mparts.splice(i, 1); continue; } p.x += p.vx * dt * (p.kind === 1 ? .35 : 1); p.y += p.vy * dt; if (p.kind !== 1) p.vy -= 12 * dt; if (p.kind === 2) outlined('star', X(p.x), Y(p.y), p.c, Math.max(1, q - 1)); else { const s = p.kind === 1 ? 3 + p.t * 9 | 0 : 5; fx.globalAlpha = p.kind === 1 ? .8 - p.t * .8 : 1; const x = X(p.x), y = Y(p.y); fx.fillStyle = p.c; fx.fillRect(x + 1, y, s, s + 2); fx.fillRect(x, y + 1, s + 2, s); fx.globalAlpha = 1; } }
   // the hint, drawn where the paw should go
-  hintNow = null; const won = M.won, h = won ? null : mini.hint(); mini.highlight(h && h.hi);
+  hintNow = null; const won = M.won, h = won || M.oops ? null : mini.hint(); mini.highlight(h && h.hi);
   if (h && h.g && !h.off && (!c.down || h.always || h.g === 'tap' || h.g === 'match')) {
     const o = h.at || h, x = X(o.x), y = Y(o.y), k = t * 1.25 % 1; hintNow = h;
     if (h.g === 'tap') { const yy = Y(o.y + (h.up || .95)) - 3 * q - Math.abs(Math.sin(t * 7)) * 3 * q; arrow(x, yy, 1, q, GOLD); }
@@ -806,19 +818,22 @@ function miniOverlay(dt, u) {
     else if (h.g === 'match') { }
   }
   fx.restore();
+  const L = limit(M.e), lf = M.phase === 'in' ? 1 : clamp((M.clock ?? L) / L, 0, 1), bad = M.oops ? (M.oops * 12 | 0) % 2 : 0;
+  if (M.oops) { fx.fillStyle = 'rgba(214,58,58,.2)'; fx.fillRect(R.x, R.y, R.w, R.h); }
   // a chunky picture frame with stepped corners, and progress along its lower edge
   const ringF = (o, w, col) => { fx.fillStyle = col; const x = R.x - o, y = R.y - o, W = R.w + 2 * o, H = R.h + 2 * o; fx.fillRect(x + w, y, W - 2 * w, w); fx.fillRect(x + w, y + H - w, W - 2 * w, w); fx.fillRect(x, y + w, w, H - 2 * w); fx.fillRect(x + W - w, y + w, w, H - 2 * w); };
   ringF(0, b, INK); fx.fillStyle = INK; for (const x of [R.x + b, R.x + R.w - 2 * b]) for (const y of [R.y + b, R.y + R.h - 2 * b]) fx.fillRect(x, y, b, b);
-  ringF(b, b, '#fff1d6'); ringF(2 * b, b, '#fff1d6'); ringF(3 * b, b, INK); fx.fillStyle = '#fff1d6'; for (const x of [R.x, R.x + R.w - b]) for (const y of [R.y, R.y + R.h - b]) fx.fillRect(x, y, b, b); fx.fillStyle = INK; for (const x of [R.x - 2 * b, R.x + R.w + b]) for (const y of [R.y - 2 * b, R.y + R.h + b]) fx.fillRect(x, y, b, b);
+  ringF(b, b, bad ? '#ff7a66' : '#fff1d6'); ringF(2 * b, b, bad ? '#ff7a66' : '#fff1d6'); ringF(3 * b, b, INK); fx.fillStyle = '#fff1d6'; for (const x of [R.x, R.x + R.w - b]) for (const y of [R.y, R.y + R.h - b]) fx.fillRect(x, y, b, b); fx.fillStyle = INK; for (const x of [R.x - 2 * b, R.x + R.w + b]) for (const y of [R.y - 2 * b, R.y + R.h + b]) fx.fillRect(x, y, b, b);
+  if (!won) { const tw = Math.round(R.w * .7), tx = R.x + (R.w - tw) / 2 | 0, ty = R.y - 4 * b, lw = Math.round(tw * lf), low = lf < .35; fx.fillStyle = INK; fx.fillRect(tx - b, ty, tw + 2 * b, 5 * b); fx.fillStyle = '#8f7088'; fx.fillRect(tx, ty + b, tw, 3 * b); fx.fillStyle = lf > .6 ? '#5bbcc4' : !low ? '#ffb53e' : (t * 8 | 0) % 2 ? '#ff5a4a' : '#ffd04a'; fx.fillRect(tx, ty + b, lw, 3 * b); fx.fillStyle = 'rgba(255,255,255,.45)'; fx.fillRect(tx, ty + b, lw, b); }   // time left
   const pw = Math.round(R.w * .5), px = R.x + (R.w - pw) / 2 | 0, py = R.y + R.h - b; fx.fillStyle = INK; fx.fillRect(px - b, py, pw + 2 * b, 5 * b); fx.fillStyle = '#8f7088'; fx.fillRect(px, py + b, pw, 3 * b); fx.fillStyle = '#6fc987'; fx.fillRect(px, py + b, Math.round(pw * (won ? 1 : mini.S.prog)), 3 * b); fx.fillStyle = '#a4e2ae'; fx.fillRect(px, py + b, Math.round(pw * (won ? 1 : mini.S.prog)), b);
 }
 let hintKey = '';
 function placeHint() { // the words, beside the object
-  const el = $('hint'), show = M && M.ready && M.phase !== 'out' && popK() > .6; if (!show || !(hintNow && hintNow.say) && !M.won) { el.hidden = true; hintKey = ''; return; }
-  const say = M.won ? (G.fast > .55 ? 'Quick paws!|' : 'Hushed!|') : hintNow.say; if (say !== hintKey) { hintKey = say; const [a, d] = say.split('|'); el.textContent = ''; const s = document.createElement('b'); s.textContent = a; el.append(s, d ? ' ' + d : ''); el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); el.classList.toggle('won', !!M.won); }
-  el.hidden = false; const k = scl / (window.devicePixelRatio || 1), h = hintNow || {}, o = M.won ? { x: 0, y: 1 } : h.lab || h.at || h, q = Math.max(2, Math.round(mppu / 13)), W = el.offsetWidth, H = el.offsetHeight;
-  let x = win.cx + o.x * mppu, y = win.cy - o.y * mppu; if (!M.won) y -= h.g === 'tap' ? ((h.up || .95) * mppu + 9 * q) : h.g === 'twist' ? 2 * mppu : h.g === 'match' || h.g === 'push' ? 1.15 * mppu : h.g === 'scrub' ? (h.up || 1.1) * mppu : h.lab ? .75 * mppu : h.g === 'drag' && h.to.y > h.y + 1 ? -1.6 * mppu : (h.up || .95) * mppu;
-  if (h.g === 'push' && !M.won) x += h.side * mppu * .6;
+  const el = $('hint'), show = M && M.ready && M.phase !== 'out' && popK() > .6; if (!show || !(hintNow && hintNow.say) && !M.won && !M.oops) { el.hidden = true; hintKey = ''; return; }
+  const big = M.won || M.oops, say = M.oops ? M.why : M.won ? (G.fast > .55 ? 'Quick paws!|' : 'Hushed!|') : hintNow.say; if (say !== hintKey) { hintKey = say; const [a, d] = say.split('|'); el.textContent = ''; const s = document.createElement('b'); s.textContent = a; el.append(s, d ? ' ' + d : ''); el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); el.classList.toggle('won', !!M.won); el.classList.toggle('bad', !!M.oops); }
+  el.hidden = false; const k = scl / (window.devicePixelRatio || 1), h = hintNow || {}, o = big ? { x: 0, y: 1 } : h.lab || h.at || h, q = Math.max(2, Math.round(mppu / 13)), W = el.offsetWidth, H = el.offsetHeight;
+  let x = win.cx + o.x * mppu, y = win.cy - o.y * mppu; if (!big) y -= h.g === 'tap' ? ((h.up || .95) * mppu + 9 * q) : h.g === 'twist' ? 2 * mppu : h.g === 'match' || h.g === 'push' ? 1.15 * mppu : h.g === 'scrub' ? (h.up || 1.1) * mppu : h.lab ? .75 * mppu : h.g === 'drag' && h.to.y > h.y + 1 ? -1.6 * mppu : (h.up || .95) * mppu;
+  if (h.g === 'push' && !big) x += h.side * mppu * .6;
   x = clamp(x * k - W / 2, win.x * k + 14, (win.x + win.w) * k - W - 14); y = clamp(y * k - H, win.y * k + 14, (win.y + win.h) * k - H - 18); el.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
 }
 
@@ -896,7 +911,7 @@ let last = 0, tA = 0, tN = 0;
 function pace(ms) { if (!touch || slow || document.hidden || ms > 250) return; tA += ms; if (++tN === 120) { if (tA / tN > 27) { slow = 1; resize(); } tA = tN = 0; } }
 function loop(now) { requestAnimationFrame(loop); pace(now - last); const dt = Math.min(.05, (now - last) / 1000 || 0); last = now; if (G.mode === 'pause') return; update(dt); animate(dt); draw(dt); hud(dt); }
 resize(); const stageRO = new ResizeObserver(resize); stageRO.observe($('stage')); requestAnimationFrame(loop);
-window.nap = { G, E, ev, cst, keys, update, reset, route, start, solids, hit, tap: () => tapQ++, wakeUp, mini, c, openMini, closeMini, get M() { return M; }, setPress(v) { press = v; }, hud, EASY, FUSE, heat,
+window.nap = { G, E, ev, cst, keys, update, reset, route, start, solids, hit, tap: () => tapQ++, wakeUp, mini, c, openMini, closeMini, get M() { return M; }, setPress(v) { press = v; }, hud, EASY, FUSE, LIMIT, heat, fumble,
   toCss(v) { const k = scl / (window.devicePixelRatio || 1); return [(win.cx + v.x * mppu) * k, (win.cy - v.y * mppu) * k]; },
   bubbleAt(id) { const u = bubble(), k = scl / (window.devicePixelRatio || 1), w = 18 * u, [x, y] = scr(...ev[id].at); return [clamp(x, w, iw - w) * k, (clamp(y - 8 * u, w * 1.6, ih - w * .9) - w / 2) * k]; } };   // handy for tuning from the console
 }

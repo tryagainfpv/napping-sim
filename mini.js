@@ -103,7 +103,7 @@ const paw = group(0, 0, 0, scene), pawIn = group(0, 0, 0, paw); paw.quaternion.c
 const list = {};
 const game = (id, wall, top, build, trim) => list[id] = { wall, top, build, trim };
 let S = null;
-const bad = () => { tone(170, .2, 'square', .08, 0, 110); K.oops(); };
+const bad = () => K.oops();                               // a wrong move: louder, then start over
 const tick = (f = 700) => { SFX.paw(); tone(f, .08, 'triangle', .1); };
 const spark = K.spark;
 
@@ -298,6 +298,7 @@ const api = {
     for (const k in list) if (list[k].g) list[k].g.visible = k === id;
     S = api.S = { prog: 0 }; cur = d.run; cur.begin(); api.step(0, { x: 0, y: -2.5, dx: 0, dy: 0 });
   },
+  again() { S.prog = 0; cur.begin(); cur.step(0, { x: 0, y: -4, dx: 0, dy: 0 }); },
   step(dt, c) { return cur.step(dt, c); },
   highlight(o) { if (o === lit2) return; setHi(lit2, false); setHi(lit2 = o || null, true); },
   light(s, h, night) { sun.color.set(0xfff4e0).lerp(s.color, .22); hemi.color.set(0xfffaf0).lerp(h.color, .25); },
