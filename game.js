@@ -458,7 +458,8 @@ function initAudio() {
     noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   } catch { AC = null; }
 }
-function env(g, t, d, v, a = .005) { g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + a); g.gain.exponentialRampToValueAtTime(.0004, t + d); }
+let loudness = 1;                                        // chores really do get louder as their fuse burns
+function env(g, t, d, v, a = .005) { v *= loudness; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + a); g.gain.exponentialRampToValueAtTime(.0004, t + d); }
 function tone(f, d = .12, type = 'square', v = .08, at = 0, f2 = f, a) { if (!AC) return; const t = AC.currentTime + at, o = AC.createOscillator(), g = AC.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); if (f2 !== f) o.frequency.exponentialRampToValueAtTime(f2, t + d); env(g, t, d, v, a); o.connect(g).connect(master); o.start(t); o.stop(t + d + .05); }
 function hiss(d = .1, f = 1200, v = .2, at = 0, q = 1, type = 'bandpass') { if (!AC) return; const t = AC.currentTime + at, s = AC.createBufferSource(), b = AC.createBiquadFilter(), g = AC.createGain(); s.buffer = noiseBuf; s.loop = true; b.type = type; b.frequency.value = f; b.Q.value = q; env(g, t, d, v); s.connect(b).connect(g).connect(master); s.start(t, Math.random() * .5); s.stop(t + d + .05); }
 const SFX = {
@@ -516,16 +517,22 @@ function roam(o, e, dt, sp, next) { if (!e.path || !e.path.length) { const n = n
 /* ───────────── Balance for the minigame build ─────────────
    Everything here is softer than the original, because each chore now takes a few seconds of attention. */
 // Trouble comes in waves of up to three. All of it counts, so a wave is stressful, but clearing it fast wins the sleep back.
-const EASY = { loud: .46, ramp: .45, rampLate: .95, rampBy: 480,    // ignored chores get louder faster as the nap goes on
-  busy: .25, quiet: 1.6, purr: 9, fuse: 24, louder: 1.34,
+// Order matters: every chore has its own fuse (FUSE, in seconds). It starts quiet, swells, and is at full blast when the fuse runs out.
+// An alarm can't wait, a dripping tap can. The bar under each bubble shows how long is left.
+const FUSE = { alarm: 7, kettle: 8, phone: 8.5, microwave: 12, printer: 12, tv: 13, door: 13, shutter: 13, vacuum: 14, washer: 14, vase: 15, mouse: 19, pigeon: 20, blanket: 22, record: 22, faucet: 26 };
+const tier = e => FUSE[e.id] < 10 ? 0 : FUSE[e.id] < 16 ? 1 : 2;   // can't wait, soon, can wait
+const EASY = { start: .2, blast: 4.2, after: .1,         // noise at first, added by full blast, and added for each second past it
+  hurry: .82, hurryBy: 420,                               // fuses shorten to this share by this minute
+  busy: .2, quiet: 1.6, purr: 9, louder: 1.25,
   wave2: 35, wave3: 100,                                  // nap minutes at which waves grow to two, then three
-  stagger: [2.6, 1.3],                                    // seconds between problems inside a wave, early and late
+  stagger: [1.9, .6],                                    // seconds between problems inside a wave, early and late
   lull: [4.5, 1.6], brisk: 300,                           // the pause between waves shrinks until this minute, then holds
   overlap: 170,                                           // from here the next wave starts while the last chore is still going
   others: .8,                                             // the loudest racket counts in full, the rest nearly so
   dawdle: 6, slow: .11, slowMax: 1,                       // after this long inside one minigame its noise climbs
-  boost: 5, quick: 6, quickIn: 15,                        // sleep won back per chore, plus up to `quick` more for speed
+  boost: 4, quick: 6,                                     // sleep won back per chore, plus up to `quick` more for fuse left over
   calm: 1, mistake: 4 };
+const heat = e => e.heat / (FUSE[e.id] * lerp(1, EASY.hurry, clamp(G.t / EASY.hurryBy, 0, 1)));   // 0 fresh, 1 full blast
 let M = null;                                            // the open minigame: { e, phase, t, done }
 
 /* ───────────── Game state ───────────── */
@@ -541,8 +548,8 @@ function reset() {
   parcels.clear(); nParcels = 0; tapQ = 0; press = false; for (const k in keys) keys[k] = false;
   $('title').hidden = $('over').hidden = $('paused').hidden = true; $('hud').hidden = false; say('Shhh. They just nodded off.', 2.4);
 }
-function start(e) { Object.assign(e, { on: true, age: 0, prog: 0, sndT: 0, noise: 0, working: false }); e.begin && e.begin(e); say(e.say); }
-function finish(e, ok) { e.on = false; e.working = false; e.cool = Math.max(e.cool, 7); if (ok) { const fast = clamp(1 - Math.max(0, e.age - 3) / EASY.quickIn, 0, 1), won = EASY.boost + EASY.quick * fast; G.wake = Math.max(0, G.wake - won); G.fast = fast; cheer(won, fast); G.calm = EASY.calm; e.prog = 0; G.done++; SFX.ok(); for (let i = 0; i < 7; i++) puff(e.at[0], e.at[1] + .3, e.at[2], i % 2 ? '#ffd94a' : '#fff', 2); e.done && e.done(e); } }
+function start(e) { Object.assign(e, { on: true, age: 0, heat: 0, prog: 0, sndT: 0, noise: 0, working: false }); e.begin && e.begin(e); say(e.say); }
+function finish(e, ok) { e.on = false; e.working = false; e.cool = Math.max(e.cool, 7); if (ok) { const fast = clamp(1.15 - heat(e), 0, 1), won = EASY.boost + EASY.quick * fast; G.wake = Math.max(0, G.wake - won); G.fast = fast; cheer(won, fast); G.calm = EASY.calm; e.prog = 0; G.done++; SFX.ok(); for (let i = 0; i < 7; i++) puff(e.at[0], e.at[1] + .3, e.at[2], i % 2 ? '#ffd94a' : '#fff', 2); e.done && e.done(e); } }
 function cheer(won, fast) { // show the sleep they just got back
   const b = $('bar').parentNode, n = document.createElement('em'); n.textContent = '+' + Math.round(won) + '% sleep'; n.className = fast > .55 ? 'quick' : ''; b.querySelector('em')?.remove(); b.append(n); setTimeout(() => n.remove(), 1300);
 }
@@ -553,8 +560,8 @@ function spawn() {
     if (!G.rest) { G.rest = 1; G.next = lerp(EASY.lull[0], EASY.lull[1], late) * (.8 + Math.random() * .4); return; }
     G.rest = 0; const big = G.t < EASY.wave2 ? 1 : G.t < EASY.wave3 ? 2 : Math.random() < .75 ? 3 : 2; G.left = Math.max(1, Math.min(big, 3 - live));
   }
-  let e; if (G.order.length) e = ev[G.order.shift()]; else { const c = E.filter(e => !e.on && e.cool <= 0 && e.from <= G.t && !(e.broke > 0)); if (c.length) e = pick(c); }
-  if (e) start(e); G.left--; G.next = lerp(EASY.stagger[0], EASY.stagger[1], late) * (.7 + Math.random() * .6);
+  let e; if (G.order.length) e = ev[G.order.shift()]; else { const c = E.filter(e => !e.on && e.cool <= 0 && e.from <= G.t && !(e.broke > 0)); const used = E.filter(q => q.on).map(tier), fresh = c.filter(q => !used.includes(tier(q))); if (c.length) e = pick(fresh.length ? fresh : c); }   // mix urgencies, so every wave is a choice
+  if (e) start(e); if (e && live && !G.taught) { G.taught = true; say('Two at once! Shortest bar first.', 4.5); } G.left--; G.next = lerp(EASY.stagger[0], EASY.stagger[1], late) * (.7 + Math.random() * .6);
 }
 function wakeUp(cause) {
   const w = E.filter(e => e.on).sort((a, b) => b.noise - a.noise)[0];
@@ -580,9 +587,10 @@ function update(dt) {
     let sum = 0, top = 0; const g = Math.min(EASY.louder, 1 + G.t / 700), stuck = M && M.phase === 'play' && !M.won ? Math.min(EASY.slowMax, EASY.busy + Math.max(0, M.t - EASY.dawdle) * EASY.slow) : EASY.busy;
     for (const e of E) {
       e.cool -= dt; if (!e.on) continue; e.age += dt;
-      if (e.age > .8) { const n = e.loud * EASY.loud * g * (1 + (e.age - .8) * (e.ramp || .11) * lerp(EASY.ramp, EASY.rampLate, Math.min(1, G.t / EASY.rampBy))) * (e.working ? stuck : M ? .6 : 1); sum += n; top = Math.max(top, n); e.noise += n * dt; }
-      if ((e.sndT -= dt) <= 0) { e.sndT = e.every; if (!e.working || M) e.snd(e); }
-      if (e.fuse && e.age > EASY.fuse && !e.working) { G.wake += e.burst; finish(e, false); e.boom(e); say('Smash. There goes the vase.'); if (G.wake >= 100) return wakeUp('The vase hit the floor. You were nowhere near it. Honest.'); }
+      if (!e.working) e.heat += dt; const x = heat(e);
+      if (e.age > .8) { const n = (e.loud < 1 ? 1 : .6 + e.loud * .2) * g * (EASY.start + EASY.blast * Math.min(1, x) ** 4 + Math.max(0, e.heat - e.heat / x) * EASY.after) * (e.working ? stuck : M ? .75 : 1); sum += n; top = Math.max(top, n); e.noise += n * dt; }
+      if ((e.sndT -= dt) <= 0) { e.sndT = e.every; if (!e.working || M) { loudness = e.working ? .7 : .45 + 1.15 * Math.min(1, x) ** 1.5; e.snd(e); loudness = 1; } }
+      if (e.fuse && x >= 1 && !e.working) { G.wake += e.burst; finish(e, false); e.boom(e); say('Smash. There goes the vase.'); if (G.wake >= 100) return wakeUp('The vase hit the floor. You were nowhere near it. Honest.'); }
     }
     let noise = top + (sum - top) * EASY.others; if (G.calm > 0) { G.calm -= dt; noise *= .5; }
     if (cst.run > 1.2 && !cst.auto && Math.hypot(cst.x - 4, cst.z - 3) < 5.5) { noise += 3; if (G.clock - G.lastSay > 9) { G.lastSay = G.clock; say('Thundering paws near the bed!'); } }
@@ -759,12 +767,13 @@ function overlay(dt) {
   if (inMini) miniOverlay(dt, u);
   for (const e of list) {
     if (inMini && e === M.e) continue;
-    let [x, y] = scr(...e.at); if (inMini) { const side = win.x > 44 * u; x = side ? win.x - 24 * u : win.x + 16 * u + row * 25 * u; y = side ? Math.max(win.y, (document.body.classList.contains('short') ? 84 : 0) * (window.devicePixelRatio || 1) / scl) + 32 * u + row * 28 * u : win.y + 34 * u; row++; } const hot = clamp((e.age - 1) / 11, 0, 1), jig = e.working ? 0 : Math.round(Math.sin(t * 26) * (hot > .5 ? 1 : 0)), pop = Math.min(1, e.age * 6);
-    const w = 18 * u, off = inMini || x < w || x > iw - w || y < w * 1.6 + 6 || y > ih - w; if (!inMini) x = clamp(x, w, iw - w); y = clamp(y - 8 * u, w * 1.6, ih - w * .9); const X = x - w / 2 + jig | 0, Y = y - w - Math.round((1 - pop) * -6) | 0, edge = hot < .35 ? '#3a2140' : hot < .7 ? '#c96a12' : '#c62f34';
+    let [x, y] = scr(...e.at); if (inMini) { const side = win.x > 44 * u; x = side ? win.x - 24 * u : win.x + 16 * u + row * 25 * u; y = side ? Math.max(win.y, (document.body.classList.contains('short') ? 84 : 0) * (window.devicePixelRatio || 1) / scl) + 32 * u + row * 28 * u : win.y + 34 * u; row++; } const hx = heat(e), hot = clamp(hx, 0, 1), jig = e.working ? 0 : Math.round(Math.sin(t * 26) * (hot > .5 ? 1 : 0)), pop = Math.min(1, e.age * 6);
+    const w = 18 * u, off = inMini || x < w || x > iw - w || y < w * 1.6 + 6 || y > ih - w; if (!inMini) x = clamp(x, w, iw - w); y = clamp(y - 8 * u, w * 1.6, ih - w * .9); const X = x - w / 2 + jig | 0, Y = y - w - Math.round((1 - pop) * -6) | 0, edge = hot < .5 ? '#3a2140' : hot < .8 ? '#c96a12' : '#c62f34';
     if (!e.working && e.age > .2) { const r = (t * 2 % 1) * 5 | 0; fx.fillStyle = hot > .6 ? '#ef5b4c' : '#fff6e0'; for (const s of [-1, 1]) for (const [a, h] of [[2 + r, 4], [5 + r, 8]]) fx.fillRect(x + s * (w / 2 + a * u) - (s < 0 ? u : 0), Y + w / 2 - h * u / 2, u, h * u); }
-    fx.fillStyle = edge; fx.fillRect(X + u, Y - u, w - 2 * u, w + 2 * u); fx.fillRect(X - u, Y + u, w + 2 * u, w - 2 * u); fx.fillRect(X, Y, w, w); if (!off) { fx.fillRect(x - 3 * u, Y + w + u, 6 * u, u); fx.fillRect(x - 2 * u, Y + w + 2 * u, 4 * u, u); fx.fillRect(x - u, Y + w + 3 * u, 2 * u, u); }
+    fx.fillStyle = edge; fx.fillRect(X + u, Y - u, w - 2 * u, w + 2 * u); fx.fillRect(X - u, Y + u, w + 2 * u, w - 2 * u); fx.fillRect(X, Y, w, w); if (!off && e.working) { fx.fillRect(x - 3 * u, Y + w + u, 6 * u, u); fx.fillRect(x - 2 * u, Y + w + 2 * u, 4 * u, u); fx.fillRect(x - u, Y + w + 3 * u, 2 * u, u); }
     fx.fillStyle = hot > .7 && (t * 6 | 0) % 2 ? '#ffd0b8' : '#fff6e0'; fx.fillRect(X + u, Y + u, w - 2 * u, w - 2 * u); fx.fillRect(X + 2 * u, Y, w - 4 * u, w); fx.fillRect(X, Y + 2 * u, w, w - 4 * u); fx.imageSmoothingEnabled = false; fx.drawImage(icons[e.id], X + 3 * u, Y + 3 * u, 12 * u, 12 * u);
     if (e.prog > 0) { fx.fillStyle = '#3a2140'; fx.fillRect(X - u, Y - 7 * u, w + 2 * u, 5 * u); fx.fillStyle = '#6fcf7c'; fx.fillRect(X, Y - 6 * u, Math.round(w * clamp(e.prog, 0, 1)), 3 * u); }
+    if (!e.working) { const by = Y + w + 2 * u, secs = e.heat ? e.heat / hx - e.heat : 16, left = Math.max(u, Math.round(w * Math.min(1, secs / 16))), full = hot >= 1; fx.fillStyle = '#3a2140'; fx.fillRect(X - u, by, w + 2 * u, 5 * u); fx.fillStyle = full ? (t * 7 | 0) % 2 ? '#ff5a4a' : '#ffd04a' : secs > 8 ? '#6fcf7c' : secs > 4 ? '#ffb53e' : '#ff5a4a'; fx.fillRect(X, by + u, full ? w : left, 3 * u); }   // the fuse
     if (G.target === e && !e.prog) { fx.fillStyle = '#ffd04a'; const b = (t * 4 | 0) % 2 * u; for (const [a, c, p, q] of [[-4, -4, 1, 1], [1, -4, -1, 1], [-4, 1, 1, -1], [1, 1, -1, -1]]) { const cx = a < 0 ? X - 3 * u - b : X + w + 2 * u + b, cy = c < 0 ? Y - 3 * u - b : Y + w + 2 * u + b; fx.fillRect(Math.min(cx, cx + p * 4 * u), cy, 5 * u, u); fx.fillRect(cx, Math.min(cy, cy + q * 4 * u), u, 5 * u); } }
   }
   if (!M && cst.path.length) { const p = cst.path[cst.path.length - 1], [x, y] = scr(p[0], .05, p[1]); glyph('paw', x - 5 * u, y - 4 * u, '#fff6e0', 2 * u); }
@@ -887,7 +896,7 @@ let last = 0, tA = 0, tN = 0;
 function pace(ms) { if (!touch || slow || document.hidden || ms > 250) return; tA += ms; if (++tN === 120) { if (tA / tN > 27) { slow = 1; resize(); } tA = tN = 0; } }
 function loop(now) { requestAnimationFrame(loop); pace(now - last); const dt = Math.min(.05, (now - last) / 1000 || 0); last = now; if (G.mode === 'pause') return; update(dt); animate(dt); draw(dt); hud(dt); }
 resize(); const stageRO = new ResizeObserver(resize); stageRO.observe($('stage')); requestAnimationFrame(loop);
-window.nap = { G, E, ev, cst, keys, update, reset, route, start, solids, hit, tap: () => tapQ++, wakeUp, mini, c, openMini, closeMini, get M() { return M; }, setPress(v) { press = v; }, hud, EASY,
+window.nap = { G, E, ev, cst, keys, update, reset, route, start, solids, hit, tap: () => tapQ++, wakeUp, mini, c, openMini, closeMini, get M() { return M; }, setPress(v) { press = v; }, hud, EASY, FUSE, heat,
   toCss(v) { const k = scl / (window.devicePixelRatio || 1); return [(win.cx + v.x * mppu) * k, (win.cy - v.y * mppu) * k]; },
   bubbleAt(id) { const u = bubble(), k = scl / (window.devicePixelRatio || 1), w = 18 * u, [x, y] = scr(...ev[id].at); return [clamp(x, w, iw - w) * k, (clamp(y - 8 * u, w * 1.6, ih - w * .9) - w / 2) * k]; } };   // handy for tuning from the console
 }
